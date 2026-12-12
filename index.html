@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NadaBebas</title>
+  <meta name="description" content="Pemutar musik tanpa iklan: musik gratis Audius, radio internet sedunia, dan lagu dari HP sendiri.">
+  <meta name="theme-color" content="#0e0f13">
+  <!-- iOS: bisa dipasang ke Layar Utama, tampil layar penuh -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="NadaBebas">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="pageTitle">Beranda</h1>
+    <button class="icon-btn" id="settingsBtn" aria-label="Pengaturan server">
+      <svg viewBox="0 0 24 24"><path d="M12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7.4-2.5a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.7h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.7h4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.1-1.6Z"/></svg>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- BERANDA -->
+    <section class="view active" id="view-home">
+      <div class="chips" id="genreChips"></div>
+      <div class="list" id="homeList"></div>
+    </section>
+
+    <!-- CARI -->
+    <section class="view" id="view-search">
+      <form class="searchbar" id="searchForm">
+        <input id="searchInput" type="search" placeholder="Cari lagu, artis…" autocomplete="off" enterkeyhint="search">
+      </form>
+      <div class="list" id="searchList"><p class="empty">Ketik judul lagu atau nama artis.</p></div>
+    </section>
+
+    <!-- RADIO -->
+    <section class="view" id="view-radio">
+      <form class="searchbar" id="radioForm">
+        <input id="radioInput" type="search" placeholder="Cari stasiun radio (mis. jazz, prambors)…" autocomplete="off" enterkeyhint="search">
+      </form>
+      <div class="chips" id="radioChips"></div>
+      <div class="list" id="radioList"></div>
+    </section>
+
+    <!-- YOUTUBE & SPOTIFY (player resmi / embed) -->
+    <section class="view" id="view-stream">
+      <div class="chips">
+        <button class="chip active" data-svc="yt">YouTube</button>
+        <button class="chip" data-svc="sp">Spotify</button>
+        <button class="chip" data-svc="tt">TikTok</button>
+      </div>
+      <div class="embed-wrap" id="embedWrap" hidden>
+        <div id="embedBox"></div>
+        <div class="embed-bar">
+          <span id="embedTitle"></span>
+          <a class="link-btn" id="embedOpen" target="_blank" rel="noopener">Buka app</a>
+          <button class="link-btn" id="embedSave">＋ Simpan</button>
+          <button class="link-btn" id="embedClose">Tutup</button>
+        </div>
+      </div>
+      <form class="searchbar with-btn" id="streamForm">
+        <input id="streamInput" type="search" autocomplete="off" enterkeyhint="go">
+        <button type="button" class="paste-btn" id="pasteBtn">Tempel</button>
+      </form>
+      <p class="hint" id="streamHint"></p>
+      <div class="list" id="streamResults"></div>
+      <h3 class="sub">Tersimpan</h3>
+      <div class="list" id="streamSaved"></div>
+    </section>
+
+    <!-- KOLEKSI -->
+    <section class="view" id="view-library">
+      <div class="chips">
+        <button class="chip active" data-lib="fav">Favorit</button>
+        <button class="chip" data-lib="local">Offline &amp; Lagu di HP</button>
+        <button class="chip" data-lib="queue">Antrean</button>
+      </div>
+      <div id="localTools" class="local-tools" hidden>
+        <label class="btn">
+          + Tambah lagu dari HP
+          <input type="file" id="fileInput" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.aac,.wav,.flac,.ogg,.mp4,.mov" multiple hidden>
+        </label>
+        <p class="hint">Bisa MP3/M4A, atau video MP4/MOV (mis. potongan TikTok), suaranya saja yang diputar. Disimpan di browser ini saja, tidak diunggah ke mana pun.</p>
+      </div>
+      <div class="list" id="libList"></div>
+    </section>
+  </main>
+
+  <!-- MINI PLAYER -->
+  <div class="mini" id="mini" hidden>
+    <div class="mini-progress"><div id="miniBar"></div></div>
+    <div class="mini-body">
+      <img id="miniArt" alt="">
+      <div class="mini-text" id="miniOpen">
+        <div class="t" id="miniTitle"></div>
+        <div class="s" id="miniArtist"></div>
+      </div>
+      <button class="icon-btn" id="miniPlay" aria-label="Putar/Jeda"></button>
+      <button class="icon-btn" id="miniNext" aria-label="Berikutnya">
+        <svg viewBox="0 0 24 24"><path d="M6 6l9 6-9 6V6Zm10 0h2v12h-2z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- FULL PLAYER -->
+  <div class="full" id="full" hidden>
+    <button class="icon-btn close" id="fullClose" aria-label="Tutup">
+      <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round"/></svg>
+    </button>
+    <img id="fullArt" alt="">
+    <div class="full-meta">
+      <div>
+        <div class="t" id="fullTitle"></div>
+        <div class="s" id="fullArtist"></div>
+      </div>
+      <button class="icon-btn" id="offlineBtn" aria-label="Simpan offline" hidden>
+        <svg viewBox="0 0 24 24"><path d="M11 3h2v10.2l3.6-3.6L18 11l-6 6-6-6 1.4-1.4 3.6 3.6V3ZM5 19h14v2H5z"/></svg>
+      </button>
+      <button class="icon-btn" id="favBtn" aria-label="Favorit"></button>
+    </div>
+    <div class="seek">
+      <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posisi lagu">
+      <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+    </div>
+    <div class="controls">
+      <button class="icon-btn small" id="shuffleBtn" aria-label="Acak">
+        <svg viewBox="0 0 24 24"><path d="M16 3h5v5l-1.8-1.8-4.4 4.4-1.4-1.4 4.4-4.4L16 3ZM3 5.4 4.4 4 20 19.6 18.6 21 3 5.4Zm11.2 9.2 1.4-1.4 3.6 3.6L21 15v5h-5l1.8-1.8-3.6-3.6Z"/></svg>
+      </button>
+      <button class="icon-btn" id="prevBtn" aria-label="Sebelumnya">
+        <svg viewBox="0 0 24 24"><path d="M18 6l-9 6 9 6V6ZM6 6h2v12H6z"/></svg>
+      </button>
+      <button class="icon-btn big" id="playBtn" aria-label="Putar/Jeda"></button>
+      <button class="icon-btn" id="nextBtn" aria-label="Berikutnya">
+        <svg viewBox="0 0 24 24"><path d="M6 6l9 6-9 6V6Zm10 0h2v12h-2z"/></svg>
+      </button>
+      <button class="icon-btn small" id="repeatBtn" aria-label="Ulangi">
+        <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z"/></svg>
+      </button>
+    </div>
+    <p class="source" id="fullSource"></p>
+  </div>
+
+  <!-- SETTINGS -->
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Server</h2>
+      <p class="hint">Semua server gratis &amp; tanpa iklan. Kalau satu server lambat/mati, aplikasi otomatis pindah ke server lain.</p>
+      <label>Server musik (Audius)
+        <select id="audiusHost"></select>
+      </label>
+      <label>Server radio (Radio Browser)
+        <select id="radioHost"></select>
+      </label>
+      <label class="row"><input type="checkbox" id="httpsOnly" checked> Hanya radio HTTPS (disarankan untuk iPhone)</label>
+      <label>API key YouTube (opsional, untuk fitur cari di YouTube)
+        <input type="text" id="ytKey" placeholder="AIza…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <p class="hint">Gratis dari Google Cloud Console → aktifkan "YouTube Data API v3" → Credentials → Create API key. Disimpan di HP ini saja. Tanpa key, kamu tetap bisa tempel link YouTube.</p>
+      <button class="btn" value="ok">Simpan</button>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="home">
+      <svg viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3V11Z"/></svg><span>Beranda</span>
+    </button>
+    <button class="tab" data-view="search">
+      <svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg><span>Cari</span>
+    </button>
+    <button class="tab" data-view="radio">
+      <svg viewBox="0 0 24 24"><path d="M4 8h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm4 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM14 12v2h4v-2h-4Zm0 3v2h4v-2h-4ZM6.5 7 17 3l.7 1.9L12.3 7H6.5Z"/></svg><span>Radio</span>
+    </button>
+    <button class="tab" data-view="stream">
+      <svg viewBox="0 0 24 24"><path d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8C5.8 19 12 19 12 19s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8ZM10 15V9l5.2 3L10 15Z"/></svg><span>YT/Spotify</span>
+    </button>
+    <button class="tab" data-view="library">
+      <svg viewBox="0 0 24 24"><path d="M4 4h2v16H4V4Zm4 0h2v16H8V4Zm4.2.6 1.9-.6 5 15.3-1.9.6-5-15.3Z"/></svg><span>Koleksi</span>
+    </button>
+  </nav>
+
+  <audio id="audio" preload="none" playsinline></audio>
+  <script src="app.js"></script>
+</body>
+</html>
