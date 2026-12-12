@@ -1,0 +1,21 @@
+# Ping otomatis ke Supabase setiap 3 hari supaya project Free tidak dijeda (dijeda setelah 7 hari tidak aktif).
+# Bisa juga dijalankan manual: tab Actions → "Jaga Supabase tetap aktif" → Run workflow.
+name: Jaga Supabase tetap aktif
+
+on:
+  schedule:
+    - cron: "17 2 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    env:
+      URL: https://lxntppakpnxzsfadavos.supabase.co
+      # kunci "anon" ini publik (sama dengan yang ada di app.js), bukan rahasia
+      KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imx4bnRwcGFrcG54enNmYWRhdm9zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwODk1NjYsImV4cCI6MjExMjY2NTU2Nn0.n4mNaX59TatObjnJdoph7F1xT5n9nOjmvLnK6YiLMSI
+    steps:
+      - name: Ping database
+        run: curl -fsS "$URL/rest/v1/heartbeat?select=id" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
+      - name: Ping server pencarian
+        run: curl -fsS "$URL/functions/v1/search?svc=status" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"

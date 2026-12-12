@@ -1,5 +1,5 @@
 // Service worker: simpan "kulit" aplikasi agar cepat dibuka. Audio & API tetap langsung dari internet.
-const CACHE = 'nadabebas-v4';
+const CACHE = 'nadabebas-v5';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

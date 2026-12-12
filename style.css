@@ -177,3 +177,20 @@ dialog select {
   background: #2c303b; padding: 10px 16px; border-radius: 10px; font-size: 14px;
   max-width: 90vw; text-align: center;
 }
+
+/* playlist, sleep timer, pencarian gabungan */
+.extra { display: flex; justify-content: center; gap: 10px; margin-top: 18px; }
+.pill { padding: 8px 14px; border-radius: 999px; background: var(--panel2); font-size: 14px; font-weight: 600; }
+.pill.on { background: var(--accent); color: var(--accent-ink); }
+.btn.ghost { background: var(--panel2); color: var(--text); }
+.btn.small { padding: 8px 12px; font-size: 14px; }
+.pl-head h2 { margin: 6px 0 2px; font-size: 24px; }
+.pl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 8px; }
+.pick-list { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; max-height: 50vh; overflow-y: auto; }
+.row-btn { display: flex; justify-content: space-between; align-items: center; width: 100%; text-align: left; padding: 12px 14px; border-radius: 10px; background: var(--panel2); font-size: 16px; }
+.row-btn span { color: var(--muted); font-size: 14px; }
+.dlg-actions { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.item .up { width: 36px; height: 36px; color: var(--muted); }
+.empty.small { padding: 10px 0; font-size: 13px; }
+.note { background: var(--panel); border-radius: 12px; padding: 10px 12px; margin: 6px 0 4px; }
+.note a { color: var(--accent); font-weight: 600; }

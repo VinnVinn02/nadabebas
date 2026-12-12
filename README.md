@@ -11,6 +11,15 @@ Bisa dipasang di Layar Utama iPhone seperti aplikasi biasa.
 | Koleksi → Offline & Lagu di HP | Penyimpanan di HP (IndexedDB) | Lagu Audius yang kamu simpan offline (tombol ⬇ di pemutar), file MP3/M4A milikmu, atau video MP4/MOV (mis. potongan suara TikTok) |
 | YT/Spotify | Player resmi YouTube, Spotify & TikTok + server pencarian di Supabase | Cari lagu YouTube/Spotify langsung, atau tekan **Tempel** untuk link YouTube/Spotify/TikTok/Audius |
 
+### Fitur
+- **Cari gabungan:** satu kotak cari menampilkan lagu Audius + radio, dan YouTube/Spotify kalau kuncinya sudah diisi. Kalau satu sumber gagal, sumber lain tetap tampil (ada tombol "Coba lagi" per bagian). Riwayat pencarian muncul sebagai tombol cepat.
+- **Playlist sendiri** (Koleksi → Playlist): campur lagu Audius, offline, lagu di HP, dan radio. Urutkan dengan ↑, acak, ganti nama, hapus. Tambah lagu lewat tombol **＋ Playlist** di pemutar.
+- **Simpan offline satu playlist** (⬇ Simpan offline) + info sisa penyimpanan HP.
+- **Sleep timer** di pemutar: 15/30/45/60/90 menit atau "saat lagu ini selesai".
+- **Lanjutkan terakhir:** buka aplikasi → lagu terakhir siap diputar dari posisi terakhir. **Riwayat** ada di Koleksi.
+- **Supabase tidak tertidur:** GitHub Actions (`.github/workflows/keepalive.yml`) mem-ping database setiap 3 hari.
+  Catatan: GitHub mematikan jadwal otomatis kalau repo 60 hari tanpa perubahan; aktifkan lagi di tab **Actions**.
+
 ### Tombol Tempel
 Salin link dari aplikasi mana pun, buka NadaBebas → tab YT/Spotify → tekan **Tempel**:
 - **YouTube / Spotify / TikTok** → langsung diputar lewat player resmi masing-masing, bisa **＋ Simpan**.

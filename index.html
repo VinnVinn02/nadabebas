@@ -34,9 +34,10 @@
     <!-- CARI -->
     <section class="view" id="view-search">
       <form class="searchbar" id="searchForm">
-        <input id="searchInput" type="search" placeholder="Cari lagu, artis…" autocomplete="off" enterkeyhint="search">
+        <input id="searchInput" type="search" placeholder="Cari lagu, artis, radio, atau tempel link…" autocomplete="off" enterkeyhint="search">
       </form>
-      <div class="list" id="searchList"><p class="empty">Ketik judul lagu atau nama artis.</p></div>
+      <div class="chips" id="recentChips"></div>
+      <div id="searchList"><p class="empty">Ketik judul lagu, nama artis, atau stasiun radio.</p></div>
     </section>
 
     <!-- RADIO -->
@@ -78,7 +79,9 @@
     <section class="view" id="view-library">
       <div class="chips">
         <button class="chip active" data-lib="fav">Favorit</button>
+        <button class="chip" data-lib="pl">Playlist</button>
         <button class="chip" data-lib="local">Offline &amp; Lagu di HP</button>
+        <button class="chip" data-lib="hist">Riwayat</button>
         <button class="chip" data-lib="queue">Antrean</button>
       </div>
       <div id="localTools" class="local-tools" hidden>
@@ -86,6 +89,7 @@
           + Tambah lagu dari HP
           <input type="file" id="fileInput" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.aac,.wav,.flac,.ogg,.mp4,.mov" multiple hidden>
         </label>
+        <p class="hint" id="storageInfo"></p>
         <p class="hint">Bisa MP3/M4A, atau video MP4/MOV (mis. potongan TikTok), suaranya saja yang diputar. Disimpan di browser ini saja, tidak diunggah ke mana pun.</p>
       </div>
       <div class="list" id="libList"></div>
@@ -143,6 +147,10 @@
         <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7Zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4Z"/></svg>
       </button>
     </div>
+    <div class="extra">
+      <button class="pill" id="addPlBtn">＋ Playlist</button>
+      <button class="pill" id="sleepBtn">Sleep timer</button>
+    </div>
     <p class="source" id="fullSource"></p>
   </div>
 
@@ -164,6 +172,32 @@
       <p class="hint">Gratis dari Google Cloud Console → aktifkan "YouTube Data API v3" → Credentials → Create API key. Disimpan di HP ini saja. Tanpa key, kamu tetap bisa tempel link YouTube.</p>
       <button class="btn" value="ok">Simpan</button>
     </form>
+  </dialog>
+
+  <!-- pilih playlist -->
+  <dialog id="plPicker">
+    <h2>Tambah ke playlist</h2>
+    <div id="plPickList" class="pick-list"></div>
+    <div class="dlg-actions">
+      <button class="btn" id="plPickNew">+ Playlist baru</button>
+      <button class="link-btn" id="plPickClose">Batal</button>
+    </div>
+  </dialog>
+
+  <!-- sleep timer -->
+  <dialog id="sleepDlg">
+    <h2>Sleep timer</h2>
+    <p class="hint">Musik berhenti otomatis.</p>
+    <div class="pick-list" id="sleepList">
+      <button class="row-btn" data-min="15">15 menit</button>
+      <button class="row-btn" data-min="30">30 menit</button>
+      <button class="row-btn" data-min="45">45 menit</button>
+      <button class="row-btn" data-min="60">1 jam</button>
+      <button class="row-btn" data-min="90">1,5 jam</button>
+      <button class="row-btn" data-min="end">Saat lagu ini selesai</button>
+      <button class="row-btn" data-min="0">Matikan timer</button>
+    </div>
+    <div class="dlg-actions"><button class="link-btn" id="sleepClose">Tutup</button></div>
   </dialog>
 
   <div class="toast" id="toast" hidden></div>

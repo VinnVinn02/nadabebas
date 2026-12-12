@@ -19,8 +19,6 @@ const RADIO_FALLBACK = [
   'https://de1.api.radio-browser.info',
   'https://de2.api.radio-browser.info',
   'https://fi1.api.radio-browser.info',
-  'https://nl1.api.radio-browser.info',
-  'https://at1.api.radio-browser.info',
 ];
 
 const store = {
@@ -51,15 +49,23 @@ async function fetchJSON(url, ms = 9000) {
 }
 
 // Coba server satu per satu sampai ada yang berhasil.
-async function tryHosts(kind, path) {
-  const list = ordered(servers[kind], servers[kind + 'Sel']);
+// Server yang terakhir berhasil dicoba duluan; server yang barusan gagal dicoba paling akhir.
+const badHosts = new Map(); // host → waktu gagal
+async function tryHosts(kind, path, ms = 9000) {
+  let list = ordered(servers[kind], servers[kind + 'Sel']);
+  const good = servers[kind + 'Active'] || store.get(kind + 'Good', '');
+  if (servers[kind + 'Sel'] === 'auto' && list.includes(good)) list = [good, ...list.filter((h) => h !== good)];
+  const fresh = (h) => Date.now() - (badHosts.get(h) || 0) > 5 * 60000;
+  list = [...list.filter(fresh), ...list.filter((h) => !fresh(h))];
   let lastErr;
   for (const host of list) {
     try {
-      const data = await fetchJSON(host + path);
+      const data = await fetchJSON(host + path, ms);
       servers[kind + 'Active'] = host;
+      store.set(kind + 'Good', host);
+      badHosts.delete(host);
       return data;
-    } catch (e) { lastErr = e; }
+    } catch (e) { lastErr = e; badHosts.set(host, Date.now()); }
   }
   throw lastErr || new Error('Semua server gagal');
 }
@@ -142,6 +148,8 @@ const db = (() => {
   };
 })();
 const blobUrls = new Map();
+const localRecs = new Map(); // id → lagu di HP / offline (dengan blob)
+const clean = (t) => { const { blob, _retried, ...c } = t; return c; }; // versi ringan untuk disimpan
 function localSrc(t) {
   if (!blobUrls.has(t.id)) blobUrls.set(t.id, URL.createObjectURL(t.blob));
   return blobUrls.get(t.id);
@@ -163,12 +171,23 @@ function playList(list, i) {
   start();
 }
 
-function start() {
+function start(seekTo = 0) {
   const t = player.current;
   if (!t) return;
   // (tetap sinkron: iPhone hanya mengizinkan play() langsung dari ketukan)
-  const off = t.kind === 'audius' && offlineIds.get(t.id); // sudah offline → putar dari HP
-  audio.src = t.kind === 'local' ? localSrc(t) : off ? localSrc(off) : trackSrc(t);
+  let src;
+  if (t.kind === 'local') {
+    const rec = t.blob ? t : localRecs.get(t.id);
+    if (!rec) { toast('Lagu ini sudah dihapus dari HP.'); return; }
+    src = localSrc(rec);
+  } else {
+    const off = t.kind === 'audius' && offlineIds.get(t.id); // sudah offline → putar dari HP
+    src = off ? localSrc(off) : trackSrc(t);
+  }
+  audio.src = src;
+  if (seekTo > 0 && t.kind !== 'radio') audio.addEventListener('loadedmetadata', () => { audio.currentTime = seekTo; }, { once: true });
+  pushHistory(t);
+  store.set('lastQueue', { queue: player.queue.map(clean), index: player.index });
   audio.play().catch((e) => {
     if (e.name !== 'AbortError') toast(t.kind === 'radio' ? 'Stasiun ini tidak bisa diputar, coba yang lain.' : 'Gagal memutar lagu.');
   });
@@ -196,9 +215,16 @@ function prev() {
   player.index = (player.index - 1 + player.queue.length) % player.queue.length;
   start();
 }
-function toggle() { if (!player.current) return; audio.paused ? audio.play() : audio.pause(); }
+function toggle() {
+  if (!player.current) return;
+  if (!audio.getAttribute('src')) { start(player.resume || 0); player.resume = 0; return; } // lanjutkan sesi terakhir
+  audio.paused ? audio.play() : audio.pause();
+}
 
-audio.addEventListener('ended', () => next(true));
+audio.addEventListener('ended', () => {
+  if (sleep.end) { setSleep(0, true); toast('Sleep timer: musik dihentikan'); return; }
+  next(true);
+});
 audio.addEventListener('play', updatePlayIcons);
 audio.addEventListener('pause', updatePlayIcons);
 audio.addEventListener('error', () => {
@@ -230,11 +256,14 @@ audio.addEventListener('timeupdate', () => {
   $('#miniBar').style.width = pct + '%';
   if (!seeking) $('#seek').value = live ? 1000 : Math.round(pct * 10);
   $('#seek').disabled = live;
+  checkSleep();
+  if (!live && Date.now() - lastPosSave > 5000) { lastPosSave = Date.now(); store.set('lastPos', audio.currentTime); }
   if ('mediaSession' in navigator && !live && d) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: audio.currentTime, playbackRate: 1 }); } catch {}
   }
 });
 let seeking = false;
+let lastPosSave = 0;
 $('#seek').addEventListener('input', () => { seeking = true; });
 $('#seek').addEventListener('change', (e) => {
   seeking = false;
@@ -244,7 +273,7 @@ $('#seek').addEventListener('change', (e) => {
 /* Kontrol di layar kunci / Control Center iPhone */
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession;
-  ms.setActionHandler('play', () => audio.play());
+  ms.setActionHandler('play', () => (audio.getAttribute('src') ? audio.play() : toggle()));
   ms.setActionHandler('pause', () => audio.pause());
   ms.setActionHandler('previoustrack', prev);
   ms.setActionHandler('nexttrack', () => next());
@@ -324,9 +353,30 @@ $('#repeatBtn').onclick = () => {
 const offlineIds = new Map(); // id lagu Audius → catatan offline (berisi blob)
 async function refreshOfflineIds() {
   const all = await db.all().catch(() => []);
-  offlineIds.clear();
-  all.forEach((s) => s.srcId && offlineIds.set(s.srcId, s));
+  offlineIds.clear(); localRecs.clear();
+  all.forEach((s) => { localRecs.set(s.id, s); if (s.srcId) offlineIds.set(s.srcId, s); });
   updateOfflineBtn();
+}
+async function saveOffline(t) {
+  if (offlineIds.has(t.id)) return;
+  const r = await fetch(trackSrc(t));
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const blob = await r.blob();
+  let art = '';
+  if (t.art) { try { art = await blobToDataURL(await (await fetch(t.art)).blob()); } catch {} }
+  const rec = {
+    id: 'o:' + t.audiusId, srcId: t.id, kind: 'local', title: t.title, artist: t.artist,
+    art, duration: t.duration, blob, added: Date.now(),
+  };
+  await db.put(rec);
+  localRecs.set(rec.id, rec);
+  offlineIds.set(t.id, rec);
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+}
+const mb = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1e6)) + ' MB');
+async function storageText() {
+  try { const e = await navigator.storage.estimate(); return `Penyimpanan terpakai ${mb(e.usage)} dari ±${mb(e.quota)} yang tersedia.`; }
+  catch { return ''; }
 }
 function updateOfflineBtn() {
   const t = player.current;
@@ -345,18 +395,7 @@ $('#offlineBtn').onclick = async () => {
   b.disabled = true;
   toast('Menyimpan offline…');
   try {
-    const r = await fetch(trackSrc(t));
-    if (!r.ok) throw new Error();
-    const blob = await r.blob();
-    let art = '';
-    if (t.art) { try { art = await blobToDataURL(await (await fetch(t.art)).blob()); } catch {} }
-    const rec = {
-      id: 'o:' + t.audiusId, srcId: t.id, kind: 'local', title: t.title, artist: t.artist,
-      art, duration: t.duration, blob, added: Date.now(),
-    };
-    await db.put(rec);
-    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-    offlineIds.set(t.id, rec);
+    await saveOffline(t);
     updateOfflineBtn();
     toast('Tersimpan offline ✓ (Koleksi → Offline)');
   } catch {
@@ -387,13 +426,14 @@ $('#favBtn').onclick = () => {
 /* ---------- daftar lagu ---------- */
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function renderList(el, tracks, { emptyText = 'Tidak ada hasil.', onDelete, onPick, onSave } = {}) {
+function renderList(el, tracks, { emptyText = 'Tidak ada hasil.', onDelete, onPick, onSave, onMoveUp } = {}) {
   if (!tracks.length) { el.innerHTML = `<p class="empty">${esc(emptyText)}</p>`; return; }
   el.innerHTML = tracks.map((t, i) => `
     <div class="item${player.current?.id === t.id ? ' playing' : ''}" data-i="${i}" data-id="${esc(t.id)}" role="button" tabindex="0">
       ${t.art ? `<img loading="lazy" src="${esc(t.art)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph',textContent:'♪'}))">` : '<div class="ph">♪</div>'}
       <div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div>
       <span class="x">${t.kind === 'radio' ? esc(t.extra) : t.duration ? esc(fmt(t.duration)) : ''}</span>
+      ${onMoveUp && i > 0 ? '<button class="up icon-btn" aria-label="Naikkan">↑</button>' : ''}
       ${onSave ? '<button class="add icon-btn" aria-label="Simpan">＋</button>' : ''}
       ${onDelete ? '<button class="del icon-btn" aria-label="Hapus">✕</button>' : ''}
     </div>`).join('');
@@ -403,6 +443,7 @@ function renderList(el, tracks, { emptyText = 'Tidak ada hasil.', onDelete, onPi
     const i = +row.dataset.i;
     if (e.target.closest('.del')) { onDelete(tracks[i]); return; }
     if (e.target.closest('.add')) { onSave(tracks[i]); return; }
+    if (e.target.closest('.up')) { onMoveUp(tracks[i], i); return; }
     if (onPick) { onPick(tracks[i]); return; }
     playList(tracks, i);
   };
@@ -433,18 +474,94 @@ async function loadHome() {
   } catch { failed(el, loadHome); }
 }
 
-/* ---------- Cari ---------- */
+/* ---------- Cari (gabungan semua sumber) ----------
+ * Audius + Radio selalu dicari; YouTube & Spotify ikut kalau kuncinya sudah diisi di Supabase.
+ * Tiap sumber tampil sendiri-sendiri: kalau satu gagal, yang lain tetap muncul. */
+async function audiusSearch(q) {
+  let err;
+  for (let round = 0; round < 2; round++) { // 2 putaran ke semua server
+    try {
+      const d = await tryHosts('audius', `/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=${APP_NAME}&limit=40`, 15000);
+      return (d.data || []).filter((t) => t.is_streamable !== false).map(fromAudius);
+    } catch (e) { err = e; }
+  }
+  throw err;
+}
+async function radioSearch(q) {
+  const d = await tryHosts('radio', `/json/stations/search?name=${encodeURIComponent(q)}&limit=30&hidebroken=true&order=clickcount&reverse=true${httpsOnly ? '&is_https=true' : ''}`, 12000);
+  return d.filter((s) => !httpsOnly || (s.url_resolved || s.url || '').startsWith('https')).map(fromRadio);
+}
+async function searchYT(q) {
+  const title = (s) => new DOMParser().parseFromString(s, 'text/html').body.textContent;
+  if (serverStatus?.yt) {
+    const d = await callServer('yt', q);
+    return d.items.map((t) => ytItem({ v: t.id }, { title: title(t.title), artist: t.artist, art: t.art }));
+  }
+  const d = await fetchJSON(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=25&q=${encodeURIComponent(q)}&key=${encodeURIComponent(ytKey)}`, 12000);
+  return (d.items || []).map((it) => ytItem({ v: it.id.videoId }, {
+    title: title(it.snippet.title), artist: it.snippet.channelTitle, art: it.snippet.thumbnails?.medium?.url,
+  }));
+}
+async function searchSP(q) {
+  const d = await callServer('sp', q);
+  return d.items.map((t) => Object.assign(spItem({ type: 'track', id: t.id }, { title: t.title, artist: t.artist, art: t.art }), { duration: t.duration }));
+}
+function openEmbedAnywhere(item) {
+  show('stream');
+  if (svc !== item.svc) setSvc(item.svc);
+  openEmbed(item);
+}
+const extLinks = (q) => `<a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(q)}">YouTube</a> ·
+  <a target="_blank" rel="noopener" href="https://open.spotify.com/search/${encodeURIComponent(q)}">Spotify</a> ·
+  <a target="_blank" rel="noopener" href="https://www.tiktok.com/search?q=${encodeURIComponent(q)}">TikTok</a>`;
+
+// Isi satu kotak hasil; kalau gagal tampilkan tombol "Coba lagi" khusus kotak itu
+function fillSection(box, run, opts, limit = 0) {
+  box.innerHTML = '<div class="spinner"></div>';
+  run().then((items) => {
+    if (!box.isConnected) return;
+    renderList(box, limit ? items.slice(0, limit) : items, { emptyText: 'Tidak ada hasil di sini.', ...opts });
+  }).catch(() => {
+    if (!box.isConnected) return;
+    box.innerHTML = '<p class="empty small">Gagal memuat. <button class="link-btn">Coba lagi</button></p>';
+    box.querySelector('button').onclick = () => fillSection(box, run, opts, limit);
+  });
+}
+
+let recent = store.get('recent', []);
+function renderRecent() {
+  $('#recentChips').innerHTML = recent.map((q) => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('');
+}
+$('#recentChips').onclick = (e) => {
+  const b = e.target.closest('[data-q]'); if (!b) return;
+  $('#searchInput').value = b.dataset.q; $('#searchForm').requestSubmit();
+};
+
 $('#searchForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const q = $('#searchInput').value.trim();
   if (!q) return;
   $('#searchInput').blur();
+  if (/^(https?:\/\/|spotify:)/i.test(q)) {
+    if (!(await handleLink(q))) toast('Link ini belum didukung. Pakai link YouTube, Spotify, TikTok, atau Audius.');
+    $('#searchInput').value = '';
+    return;
+  }
+  recent = [q, ...recent.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+  store.set('recent', recent); renderRecent();
+
+  const embedOpts = { onPick: openEmbedAnywhere, onSave: saveStream };
+  const sections = [
+    { key: 'audius', title: 'Lagu · Audius (bisa offline)', run: () => audiusSearch(q), opts: {} },
+    canSearch('yt') && { key: 'yt', title: 'YouTube', run: () => searchYT(q), opts: embedOpts },
+    canSearch('sp') && { key: 'sp', title: 'Spotify', run: () => searchSP(q), opts: embedOpts },
+    { key: 'radio', title: 'Radio', run: () => radioSearch(q), opts: {}, limit: 10 },
+  ].filter(Boolean);
+  const missing = !canSearch('yt') || !canSearch('sp');
   const el = $('#searchList');
-  loading(el);
-  try {
-    const d = await tryHosts('audius', `/v1/tracks/search?query=${encodeURIComponent(q)}&app_name=${APP_NAME}&limit=50`);
-    renderList(el, (d.data || []).filter((t) => t.is_streamable !== false).map(fromAudius), { emptyText: `Tidak ada hasil untuk "${q}".` });
-  } catch { failed(el, () => $('#searchForm').requestSubmit()); }
+  el.innerHTML = (missing ? `<p class="hint note">Cari juga di: ${extLinks(q)}. Salin link-nya lalu tempel di sini.</p>` : '')
+    + sections.map((s) => `<h3 class="sub">${esc(s.title)}</h3><div class="list" data-sec="${s.key}"></div>`).join('');
+  for (const s of sections) fillSection(el.querySelector(`[data-sec="${s.key}"]`), s.run, s.opts, s.limit);
 });
 
 /* ---------- Radio ---------- */
@@ -497,7 +614,19 @@ $$('[data-lib]').forEach((b) => b.onclick = () => {
 });
 async function renderLibrary() {
   const el = $('#libList');
+  el.onclick = null;
   $('#localTools').hidden = libTab !== 'local';
+  if (libTab === 'pl') return openPl ? renderPlDetail() : renderPlaylists();
+  if (libTab === 'hist') {
+    renderList(el, playHistory, { emptyText: 'Belum ada lagu yang diputar.' });
+    if (playHistory.length) {
+      const b = document.createElement('button');
+      b.className = 'link-btn'; b.textContent = 'Hapus riwayat';
+      b.onclick = () => { playHistory = []; store.set('playHistory', playHistory); renderLibrary(); };
+      el.append(b);
+    }
+    return;
+  }
   if (libTab === 'fav') {
     renderList(el, favs, {
       emptyText: 'Belum ada favorit. Buka pemutar lalu tekan ♡.',
@@ -507,6 +636,7 @@ async function renderLibrary() {
     renderList(el, player.queue, { emptyText: 'Antrean kosong.' });
   } else {
     loading(el);
+    storageText().then((t) => { $('#storageInfo').textContent = t; });
     const songs = (await db.all().catch(() => [])).sort((a, b) => b.added - a.added);
     renderList(el, songs, {
       emptyText: 'Belum ada lagu. Tekan "Tambah lagu dari HP" lalu pilih dari aplikasi File.',
@@ -534,7 +664,9 @@ $('#fileInput').addEventListener('change', async (e) => {
       a.onloadedmetadata = () => { res(a.duration); URL.revokeObjectURL(u); };
       a.onerror = () => { res(0); URL.revokeObjectURL(u); };
     });
-    await db.put({ id: 'l:' + Date.now() + Math.random().toString(36).slice(2, 7), kind: 'local', title: title.trim(), artist: artist.trim(), art: '', duration: dur, blob: f, added: Date.now() });
+    const rec = { id: 'l:' + Date.now() + Math.random().toString(36).slice(2, 7), kind: 'local', title: title.trim(), artist: artist.trim(), art: '', duration: dur, blob: f, added: Date.now() };
+    await db.put(rec);
+    localRecs.set(rec.id, rec);
   }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   toast('Lagu tersimpan ✓');
@@ -791,44 +923,180 @@ $('#streamForm').addEventListener('submit', async (e) => {
     return;
   }
   const el = $('#streamResults');
-  if (svc === 'tt') {
-    el.innerHTML = `<p class="empty">TikTok tidak menyediakan pencarian untuk aplikasi lain.<br><br>
-      <a class="btn" target="_blank" rel="noopener" href="https://www.tiktok.com/search?q=${encodeURIComponent(text)}">Cari "${esc(text)}" di TikTok</a><br><br>lalu salin tautannya dan tekan Tempel.</p>`;
-    return;
-  }
-  if (!canSearch(svc)) {
-    el.innerHTML = svc === 'yt'
-      ? `<p class="empty">Cari langsung belum aktif (isi YT_API_KEY di Supabase).<br><br>
-         <a class="btn" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(text)}">Cari "${esc(text)}" di YouTube</a><br><br>lalu salin link videonya dan tekan Tempel.</p>`
-      : `<p class="empty">Cari Spotify belum aktif (isi SPOTIFY_CLIENT_ID & SPOTIFY_CLIENT_SECRET di Supabase).<br><br>
-         <a class="btn" target="_blank" rel="noopener" href="https://open.spotify.com/search/${encodeURIComponent(text)}">Cari "${esc(text)}" di Spotify</a><br><br>lalu salin link lagunya dan tekan Tempel.</p>`;
-    return;
-  }
+  const name = { yt: 'YouTube', sp: 'Spotify', tt: 'TikTok' }[svc];
+  // Selalu ada hasil: kalau sumber ini belum bisa dicari (atau gagal), tampilkan hasil Audius.
+  const fallback = (why) => {
+    el.innerHTML = `<p class="hint note">${esc(why)} Buka ${extLinks(text)}, salin link-nya, lalu tekan Tempel.</p>
+      <h3 class="sub">Lagu · Audius (bisa offline)</h3><div class="list" data-sec="aud"></div>`;
+    fillSection(el.querySelector('[data-sec="aud"]'), () => audiusSearch(text), {});
+  };
+  if (svc === 'tt') return fallback('TikTok tidak menyediakan pencarian untuk aplikasi lain.');
+  if (!canSearch(svc)) return fallback(`Cari langsung di ${name} belum aktif (kunci belum diisi di Supabase), jadi ini hasil dari Audius.`);
   loading(el);
   try {
-    let items;
-    if (svc === 'sp') {
-      const d = await callServer('sp', text);
-      items = d.items.map((t) => spItem({ type: 'track', id: t.id }, { title: t.title, artist: t.artist, art: t.art }));
-      items.forEach((it, i) => { it.duration = d.items[i].duration; });
-    } else if (serverStatus?.yt) {
-      const d = await callServer('yt', text);
-      items = d.items.map((t) => ytItem({ v: t.id }, {
-        title: new DOMParser().parseFromString(t.title, 'text/html').body.textContent, artist: t.artist, art: t.art,
-      }));
-    } else {
-      const d = await fetchJSON(`https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=25&q=${encodeURIComponent(text)}&key=${encodeURIComponent(ytKey)}`);
-      items = (d.items || []).map((it) => ytItem({ v: it.id.videoId }, {
-        title: new DOMParser().parseFromString(it.snippet.title, 'text/html').body.textContent,
-        artist: it.snippet.channelTitle,
-        art: it.snippet.thumbnails?.medium?.url,
-      }));
-    }
+    const items = svc === 'sp' ? await searchSP(text) : await searchYT(text);
     renderList(el, items, { emptyText: `Tidak ada hasil untuk "${text}".`, onPick: openEmbed, onSave: saveStream });
   } catch (err) {
-    el.innerHTML = `<p class="empty">Pencarian gagal: ${esc(err.message)}</p>`;
+    fallback(`Pencarian ${name} gagal (${err.message}), jadi ini hasil dari Audius.`);
   }
 });
+
+/* ---------- Playlist sendiri ----------
+ * Campur lagu Audius, offline, lagu di HP (mis. suara TikTok), dan radio. Disimpan di HP ini. */
+let playlists = store.get('playlists', []); // [{ id, name, items: [track] }]
+let openPl = null;
+const savePl = () => store.set('playlists', playlists);
+function newPlaylist(name) {
+  const p = { id: 'p' + Date.now().toString(36), name, items: [] };
+  playlists.unshift(p); savePl();
+  return p;
+}
+function addToPlaylist(p, t) {
+  if (p.items.some((x) => x.id === t.id)) { toast(`Sudah ada di "${p.name}"`); return; }
+  p.items.push(clean(t)); savePl();
+  toast(`Ditambahkan ke "${p.name}" ✓`);
+}
+function askName(def = '') {
+  const n = prompt('Nama playlist:', def);
+  return n && n.trim() ? n.trim().slice(0, 60) : null;
+}
+function plOfflineCount(p) {
+  return p.items.filter((t) => t.kind === 'local' || offlineIds.has(t.id)).length;
+}
+function renderPlaylists() {
+  const el = $('#libList');
+  el.innerHTML = `<button class="btn small" data-new>+ Playlist baru</button>
+    ${playlists.length ? playlists.map((p, i) => `
+      <div class="item" data-i="${i}" role="button" tabindex="0">
+        <div class="ph">≡</div>
+        <div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${p.items.length} lagu · ${plOfflineCount(p)} offline</div></div>
+      </div>`).join('') : '<p class="empty">Belum ada playlist. Buat satu, lalu putar lagu dan tekan "＋ Playlist" di pemutar.</p>'}`;
+  el.onclick = (e) => {
+    if (e.target.closest('[data-new]')) { const n = askName(); if (n) { openPl = newPlaylist(n).id; renderLibrary(); } return; }
+    const row = e.target.closest('.item'); if (!row) return;
+    openPl = playlists[+row.dataset.i].id; renderLibrary();
+  };
+}
+async function downloadPlaylist(p) {
+  const todo = p.items.filter((t) => t.kind === 'audius' && !offlineIds.has(t.id));
+  if (!todo.length) { toast('Semua lagu playlist ini sudah offline ✓'); return; }
+  let ok = 0, fail = 0;
+  for (const t of todo) {
+    toast(`Menyimpan offline ${ok + fail + 1}/${todo.length}…`);
+    try { await saveOffline(t); ok++; } catch { fail++; }
+    if (openPl === p.id && libTab === 'pl' && currentView === 'library') $('#plOff').textContent = `${plOfflineCount(p)} offline`;
+  }
+  updateOfflineBtn();
+  toast(fail ? `${ok} lagu tersimpan, ${fail} gagal (coba lagi nanti)` : `${ok} lagu tersimpan offline ✓`);
+  if (openPl === p.id && libTab === 'pl') renderLibrary();
+}
+function renderPlDetail() {
+  const p = playlists.find((x) => x.id === openPl);
+  if (!p) { openPl = null; return renderPlaylists(); }
+  const el = $('#libList');
+  const radios = p.items.filter((t) => t.kind === 'radio').length;
+  el.innerHTML = `
+    <div class="pl-head">
+      <button class="link-btn" data-a="back">‹ Semua playlist</button>
+      <h2>${esc(p.name)}</h2>
+      <p class="hint">${p.items.length} lagu · <span id="plOff">${plOfflineCount(p)} offline</span>${radios ? ` · ${radios} radio (butuh internet)` : ''}</p>
+      <p class="hint" id="plStorage"></p>
+      <div class="pl-actions">
+        <button class="btn small" data-a="play">▶ Putar</button>
+        <button class="btn small ghost" data-a="shuf">Acak</button>
+        <button class="btn small ghost" data-a="off">⬇ Simpan offline</button>
+        <button class="btn small ghost" data-a="ren">Ganti nama</button>
+        <button class="btn small ghost" data-a="del">Hapus</button>
+      </div>
+    </div>
+    <div class="list" id="plTracks"></div>`;
+  storageText().then((t) => { const n = $('#plStorage'); if (n) n.textContent = t; });
+  renderList($('#plTracks'), p.items, {
+    emptyText: 'Playlist kosong. Putar lagu lalu tekan "＋ Playlist" di pemutar.',
+    onDelete: (t) => { p.items = p.items.filter((x) => x.id !== t.id); savePl(); renderPlDetail(); },
+    onMoveUp: (t, i) => { [p.items[i - 1], p.items[i]] = [p.items[i], p.items[i - 1]]; savePl(); renderPlDetail(); },
+  });
+  el.querySelector('.pl-head').onclick = (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'back') { openPl = null; renderLibrary(); }
+    else if (a === 'play' && p.items.length) playList(p.items, 0);
+    else if (a === 'shuf' && p.items.length) {
+      player.shuffle = true; store.set('shuffle', true); updateModeBtns();
+      playList(p.items, Math.floor(Math.random() * p.items.length));
+    } else if (a === 'off') downloadPlaylist(p);
+    else if (a === 'ren') { const n = askName(p.name); if (n) { p.name = n; savePl(); renderPlDetail(); } }
+    else if (a === 'del' && confirm(`Hapus playlist "${p.name}"? (lagu offline tetap tersimpan)`)) {
+      playlists = playlists.filter((x) => x.id !== p.id); savePl(); openPl = null; renderLibrary();
+    }
+  };
+}
+$('#addPlBtn').onclick = () => {
+  if (!player.current) return;
+  $('#plPickList').innerHTML = playlists.length
+    ? playlists.map((p, i) => `<button class="row-btn" data-i="${i}">${esc(p.name)} <span>${p.items.length} lagu</span></button>`).join('')
+    : '<p class="hint">Belum ada playlist.</p>';
+  $('#plPicker').showModal();
+};
+$('#plPickList').onclick = (e) => {
+  const b = e.target.closest('[data-i]'); if (!b) return;
+  addToPlaylist(playlists[+b.dataset.i], player.current);
+  $('#plPicker').close();
+};
+$('#plPickNew').onclick = () => {
+  const n = askName(); if (!n) return;
+  addToPlaylist(newPlaylist(n), player.current);
+  $('#plPicker').close();
+};
+$('#plPickClose').onclick = () => $('#plPicker').close();
+
+/* ---------- Sleep timer ----------
+ * Dicek setiap kali posisi lagu berubah (tetap jalan saat layar terkunci), plus timer cadangan. */
+const sleep = { at: 0, end: false, t: 0 };
+function setSleep(min, silent = false) {
+  clearTimeout(sleep.t);
+  sleep.at = 0; sleep.end = false;
+  if (min === 'end') sleep.end = true;
+  else if (min > 0) { sleep.at = Date.now() + min * 60000; sleep.t = setTimeout(checkSleep, min * 60000 + 500); }
+  updateSleepBtn();
+  if (!silent) toast(min === 'end' ? 'Berhenti saat lagu ini selesai' : min > 0 ? `Musik berhenti dalam ${min} menit` : 'Sleep timer dimatikan');
+}
+function checkSleep() {
+  if (sleep.at && Date.now() >= sleep.at) {
+    sleep.at = 0; audio.pause(); updateSleepBtn();
+    toast('Sleep timer: musik dihentikan');
+  } else if (sleep.at) updateSleepBtn();
+}
+function updateSleepBtn() {
+  const b = $('#sleepBtn');
+  const on = sleep.at || sleep.end;
+  b.classList.toggle('on', !!on);
+  b.textContent = sleep.end ? 'Timer: akhir lagu' : sleep.at ? `Timer: ${Math.max(1, Math.ceil((sleep.at - Date.now()) / 60000))} mnt` : 'Sleep timer';
+}
+$('#sleepBtn').onclick = () => $('#sleepDlg').showModal();
+$('#sleepClose').onclick = () => $('#sleepDlg').close();
+$('#sleepList').onclick = (e) => {
+  const b = e.target.closest('[data-min]'); if (!b) return;
+  const v = b.dataset.min;
+  setSleep(v === 'end' ? 'end' : +v);
+  $('#sleepDlg').close();
+};
+
+/* ---------- Riwayat & lanjutkan terakhir ---------- */
+let playHistory = store.get('playHistory', []);
+function pushHistory(t) {
+  playHistory = [clean(t), ...playHistory.filter((h) => h.id !== t.id)].slice(0, 60);
+  store.set('playHistory', playHistory);
+}
+function restoreLast() {
+  const q = store.get('lastQueue', null);
+  if (!q?.queue?.length) return;
+  player.queue = q.queue;
+  player.index = Math.min(Math.max(0, q.index), q.queue.length - 1);
+  player.resume = store.get('lastPos', 0);
+  renderNowPlaying();
+  const p = player.resume;
+  if (p > 0 && player.current.kind !== 'radio') { $('#cur').textContent = fmt(p); }
+}
 
 /* ---------- navigasi tab ---------- */
 let currentView = 'home';
@@ -883,6 +1151,8 @@ function toast(msg) {
 /* ---------- mulai ---------- */
 renderGenreChips();
 renderRadioChips();
+renderRecent();
+restoreLast();
 updateModeBtns();
 updatePlayIcons();
 show('home');
